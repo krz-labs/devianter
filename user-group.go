@@ -88,13 +88,34 @@ type Gallery struct {
 // alike.
 //
 // Name is the profile's username and must be set; the methods return an error
-// otherwise. Construct it directly:
+// otherwise. Construct it directly for the package's default guest session:
 //
 //	g := devianter.Group{Name: "someuser"}
 //	profile, apiErr, err := g.Get()
+//
+// or bind it to a [Client]'s session with [Client.Group]:
+//
+//	profile, apiErr, err := client.Group("someuser").Get()
 type Group struct {
 	Name    string // required
 	Content Gallery
+
+	// c is the session the methods call through; nil means the package's
+	// default guest client.
+	c *Client
+}
+
+// Group returns a profile bound to the client's session, so its methods send
+// that session's cookie rather than the guest's.
+func (c *Client) Group(name string) Group { return Group{Name: name, c: c} }
+
+// session is the client the methods call through: the bound one if any, else
+// the package default.
+func (s Group) session() *Client {
+	if s.c != nil {
+		return s.c
+	}
+	return defaultClient
 }
 
 // Get retrieves the profile itself — its about page, statistics, and, for a
@@ -104,7 +125,7 @@ func (s Group) Get() (g GRuser, daError Error, err error) {
 	if s.Name == "" {
 		return g, daError, errors.New("missing Name field")
 	}
-	daError = ujson("dauserprofile/init/about?username="+s.Name, &g)
+	daError = s.session().ujson("dauserprofile/init/about?username="+s.Name, &g)
 
 	return
 }
@@ -144,7 +165,7 @@ func (s Group) Favourites(page int, all bool, folderid ...int) (g Group, err Err
 	url.WriteString("&with_subfolders=true&offset=")
 	url.WriteString(strconv.Itoa(page * 50))
 
-	err = ujson(url.String(), &g.Content)
+	err = s.session().ujson(url.String(), &g.Content)
 	return
 }
 
@@ -186,7 +207,7 @@ func (s Group) Gallery(page int, folderid ...int) (g Group, daError Error, err e
 	url.WriteString("limit=50")
 	url.WriteString("&with_subfolders=false")
 
-	daError = ujson(url.String(), &g.Content)
+	daError = s.session().ujson(url.String(), &g.Content)
 	return
 }
 

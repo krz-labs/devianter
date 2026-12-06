@@ -27,6 +27,26 @@
 // The session does not refresh itself. A long-running program should call
 // [UpdateCSRF] again when calls start failing, since tokens expire.
 //
+// # Sessions and logged-in accounts
+//
+// The package-level functions share one guest session on a default client. A
+// program that needs its own session — a logged-in account, or several at
+// once — uses a [Client] instead:
+//
+//	client := devianter.NewClientWithCookie("auth=...; auth_secure=...")
+//	if err := client.UpdateCSRF(); err != nil {
+//		log.Fatal(err)
+//	}
+//	post, apiErr := client.GetDeviation("123456789", "someuser")
+//
+// NewClientWithCookie adopts the session cookies of a logged-in browser, which
+// is how an account's extra access — unblurred mature media, for an account
+// with mature browsing enabled — is reached without implementing DeviantArt's
+// login flow (and its CAPTCHAs). The cookie is a bearer credential: keep it out
+// of logs and source control. Each client must run UpdateCSRF itself, before
+// its first call and periodically after; clients are independent, so several
+// can be used side by side.
+//
 // # Errors
 //
 // Most functions return an [Error] value rather than a Go error. It is a struct,
