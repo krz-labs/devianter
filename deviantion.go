@@ -173,15 +173,21 @@ func shrinkToward(v, to int) int {
 	return v
 }
 
+// GetDeviation retrieves a single deviation on the package's default guest
+// session; see [Client.GetDeviation].
+func GetDeviation(id string, user string) (st Post, err Error) {
+	return defaultClient.GetDeviation(id, user)
+}
+
 // GetDeviation retrieves a single deviation by its numeric ID and its author's
-// username. Both are required: the endpoint will not resolve an ID alone. They
-// appear in a deviation's page URL, which ends in a slug of the form
-// title-by-author-123456789.
+// username, on this client's session. Both are required: the endpoint will not
+// resolve an ID alone. They appear in a deviation's page URL, which ends in a
+// slug of the form title-by-author-123456789.
 //
 // The returned Post has its IMG and Description already derived, and its
 // Deviation is fully populated, including Extended.
-func GetDeviation(id string, user string) (st Post, err Error) {
-	err = ujson(
+func (c *Client) GetDeviation(id string, user string) (st Post, err Error) {
+	err = c.ujson(
 		"dadeviation/init?deviationid="+id+"&username="+user+"&type=art&include_session=false&expand=deviation.related&preload=true",
 		&st,
 	)
