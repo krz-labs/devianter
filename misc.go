@@ -74,10 +74,17 @@ type DailyDeviations struct {
 	Deviations []Deviation
 }
 
-// GetDailyDeviations retrieves a page of the daily deviation selection. Pages
-// are zero-based; check the returned HasMore before asking for the next.
+// GetDailyDeviations retrieves a page of the daily deviation selection on the
+// package's default guest session; see [Client.GetDailyDeviations].
 func GetDailyDeviations(page int) (dd DailyDeviations, err Error) {
-	err = ujson("dabrowse/networkbar/rfy/deviations?page="+strconv.Itoa(page), &dd)
+	return defaultClient.GetDailyDeviations(page)
+}
+
+// GetDailyDeviations retrieves a page of the daily deviation selection on this
+// client's session. Pages are zero-based; check the returned HasMore before
+// asking for the next.
+func (c *Client) GetDailyDeviations(page int) (dd DailyDeviations, err Error) {
+	err = c.ujson("dabrowse/networkbar/rfy/deviations?page="+strconv.Itoa(page), &dd)
 	return
 }
 
@@ -113,7 +120,16 @@ type Search struct {
 // deep regardless of how many results Total claims.
 //
 // Passing any other scope returns an error without making a request.
+//
+// The package-level function searches on the default guest session; see
+// [Client.PerformSearch].
 func PerformSearch(query string, page int, scope rune, user ...string) (ss Search, daError Error, err error) {
+	return defaultClient.PerformSearch(query, page, scope, user...)
+}
+
+// PerformSearch searches DeviantArt on this client's session. The scope rules
+// are the same as the package-level [PerformSearch]'s.
+func (c *Client) PerformSearch(query string, page int, scope rune, user ...string) (ss Search, daError Error, err error) {
 	var buildurl strings.Builder
 
 	switch scope {
@@ -151,7 +167,7 @@ func PerformSearch(query string, page int, scope rune, user ...string) (ss Searc
 	}
 	buildurl.WriteString(strconv.Itoa(page))
 
-	daError = ujson(buildurl.String(), &ss)
+	daError = c.ujson(buildurl.String(), &ss)
 
 	if ss.Results == nil {
 		ss.Results = ss.ResultsGalleryTemp

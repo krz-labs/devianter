@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,21 +18,6 @@ func try(txt error) {
 	if txt != nil {
 		println(txt.Error())
 	}
-}
-
-// ujson fetches a _puppy endpoint and unmarshals the response into output.
-// data is the path and query string after the endpoint root, without a leading
-// slash and without the csrf_token parameter, which puppy appends.
-//
-// A malformed response is reported through try and leaves output partially
-// populated, so a returned Error with an empty Reason does not by itself
-// guarantee that output is complete.
-func ujson(data string, output any) Error {
-	input, err := puppy(data)
-	if err == nil {
-		try(json.Unmarshal([]byte(input), output))
-	}
-	return APIError(err)
 }
 
 // Error is a failed API call. It is a struct rather than an error interface, so
@@ -170,41 +156,70 @@ func describe(r reqrt) string {
 }
 
 /* PUPPY aka DeviantArt API */
-// The guest session: a cookie from the _puppy endpoint and a CSRF token scraped
-// from the homepage. UpdateCSRF populates both; puppy sends them on every call.
+// Client is one DeviantArt session: a session cookie and the CSRF token scraped
+// from the homepage that every _puppy call depends on. The zero value is a
+// guest session, established by [Client.UpdateCSRF]; [NewClientWithCookie]
+// adopts a logged-in browser's session instead, which is what unlocks content
+// the account can see, such as unblurred mature media.
 //
-// These are package-level and unsynchronised, so a program that calls UpdateCSRF
-// concurrently with any other function of this package races on them.
-var cookie string
-var token string
+// A Client is safe for concurrent use.
+type Client struct {
+	mu     sync.RWMutex
+	cookie string
+	token  string
+}
+
+// NewClient returns a client with a guest session. Call [Client.UpdateCSRF]
+// before anything else, and again periodically, since tokens expire.
+func NewClient() *Client { return &Client{} }
+
+// NewClientWithCookie returns a client that sends cookie on every request
+// instead of fetching a guest cookie: the session cookies of a logged-in
+// browser, e.g. "auth=...; auth_secure=..." as copied from deviantart.com.
+// The cookie is a bearer credential — anyone holding it can act as the
+// account — so treat it like a password. [Client.UpdateCSRF] still has to run
+// once, and periodically after, to scrape this session's CSRF token.
+func NewClientWithCookie(cookie string) *Client { return &Client{cookie: cookie} }
+
+// defaultClient backs the package-level functions, so existing callers keep
+// their guest session without changes.
+var defaultClient = NewClient()
+
+// UpdateCSRF establishes the guest session the package-level functions use. A
+// program that needs its own session — logged in, or several accounts at once —
+// should use a [Client] instead.
+func UpdateCSRF() error { return defaultClient.UpdateCSRF() }
 
 const (
 	csrfPrefix = "window.__CSRF_TOKEN__ = '"
 	xhrMarker  = "window.__XHR_LOCAL__"
 )
 
-// UpdateCSRF establishes the guest session that every other call in this package
-// depends on, and must be called before them. It fetches a session cookie (only
-// on the first call; later calls reuse it) and scrapes a fresh CSRF token from
+// UpdateCSRF establishes the client's session that every other call on it
+// depends on, and must be called before them. With no cookie set (a guest
+// client) it fetches a session cookie from the _puppy endpoint, only on the
+// first call; later calls reuse it. Every call scrapes a fresh CSRF token from
 // the DeviantArt homepage.
 //
 // Tokens expire, so a long-running program should call this again when requests
-// begin to fail. It is not safe to call concurrently with other functions of
-// this package.
+// begin to fail.
 //
 // An error means the session was not established: the homepage was blocked,
 // served a challenge, or changed its markup such that the token is no longer
 // where this package looks for it.
-func UpdateCSRF() error {
-	if cookie == "" {
+func (c *Client) UpdateCSRF() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.cookie == "" {
 		req := request("https://www.deviantart.com/_puppy")
 
 		for _, content := range req.Cookies {
-			cookie = content.Raw
+			c.cookie = content.Raw
 		}
 	}
 
-	req := request("https://www.deviantart.com", cookie)
+	req := request("https://www.deviantart.com", c.cookie)
 	if req.Err != nil {
 		return req.Err
 	}
@@ -223,19 +238,44 @@ func UpdateCSRF() error {
 	if end <= start || end > len(req.Body) {
 		return errors.New("devianter: CSRF token markers out of order (markup changed)")
 	}
-	token = req.Body[start:end]
+	c.token = req.Body[start:end]
 
 	return nil
 }
 
-// puppy calls a _puppy endpoint with the guest session applied and returns the
-// raw JSON body. data is a path and query string; the CSRF token and API version
-// are appended to it, so it must already end in a parameter (callers conclude
-// theirs with a trailing "&" or a final value).
+// session returns the client's cookie and CSRF token as one snapshot.
+func (c *Client) session() (cookie, token string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cookie, c.token
+}
+
+// ujson fetches a _puppy endpoint on this client's session and unmarshals the
+// response into output. data is the path and query string after the endpoint
+// root, without a leading slash and without the csrf_token parameter, which
+// puppy appends.
+//
+// A malformed response is reported through try and leaves output partially
+// populated, so a returned Error with an empty Reason does not by itself
+// guarantee that output is complete.
+func (c *Client) ujson(data string, output any) Error {
+	input, err := c.puppy(data)
+	if err == nil {
+		try(json.Unmarshal([]byte(input), output))
+	}
+	return APIError(err)
+}
+
+// puppy calls a _puppy endpoint with the client's session applied and returns
+// the raw JSON body. data is a path and query string; the CSRF token and API
+// version are appended to it, so it must already end in a parameter (callers
+// conclude theirs with a trailing "&" or a final value).
 //
 // It returns an error for a transport failure, a non-200 status, or a 200 whose
 // body is not JSON, which is how a CDN block page arrives.
-func puppy(data string) (string, error) {
+func (c *Client) puppy(data string) (string, error) {
+	cookie, token := c.session()
+
 	var url strings.Builder
 	url.WriteString("https://www.deviantart.com/_puppy/")
 	url.WriteString(data)

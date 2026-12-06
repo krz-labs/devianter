@@ -53,8 +53,14 @@ type Comments struct {
 	Thread []Thread
 }
 
-// GetComments retrieves comments on an item, 50 per page, with each comment's
-// plain text extracted into [Thread].Comment.
+// GetComments retrieves comments on the package's default guest session; see
+// [Client.GetComments].
+func GetComments(postid string, cursor string, page int, typ int) (cmmts Comments, err Error) {
+	return defaultClient.GetComments(postid, cursor, page, typ)
+}
+
+// GetComments retrieves comments on an item, 50 per page, on this client's
+// session, with each comment's plain text extracted into [Thread].Comment.
 //
 // typ selects what postid refers to: 1 for comments on a deviation, 4 for those
 // on a user's or group's profile wall. cursor resumes from a previous call's
@@ -64,9 +70,9 @@ type Comments struct {
 // walked one request at a time: page 5 costs six round-trips and returns only
 // the sixth page. Paginating by feeding each result's Cursor back in with page 0
 // costs one request per page, and is the cheaper way to walk a long thread.
-func GetComments(postid string, cursor string, page int, typ int) (cmmts Comments, err Error) {
+func (c *Client) GetComments(postid string, cursor string, page int, typ int) (cmmts Comments, err Error) {
 	for x := 0; x <= page; x++ {
-		err = ujson(
+		err = c.ujson(
 			"dashared/comments/thread?typeid="+strconv.Itoa(typ)+
 				"&itemid="+postid+"&maxdepth=1000&order=newest"+
 				"&limit=50&cursor="+url.QueryEscape(cursor),
