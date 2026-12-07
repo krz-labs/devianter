@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -164,9 +166,10 @@ func describe(r reqrt) string {
 //
 // A Client is safe for concurrent use.
 type Client struct {
-	mu     sync.RWMutex
-	cookie string
-	token  string
+	mu       sync.RWMutex
+	cookie   string
+	token    string
+	loggedIn int8 // 1 logged in, -1 guest, 0 unknown; set by UpdateCSRF
 }
 
 // NewClient returns a client with a guest session. Call [Client.UpdateCSRF]
@@ -175,7 +178,9 @@ func NewClient() *Client { return &Client{} }
 
 // NewClientWithCookie returns a client that sends cookie on every request
 // instead of fetching a guest cookie: the session cookies of a logged-in
-// browser, e.g. "auth=...; auth_secure=..." as copied from deviantart.com.
+// browser, e.g. "auth=...; auth_secure=...; userinfo=..." as copied from
+// deviantart.com. All three must come from the same login: without userinfo
+// DeviantArt serves the session as a guest.
 // The cookie is a bearer credential — anyone holding it can act as the
 // account — so treat it like a password. [Client.UpdateCSRF] still has to run
 // once, and periodically after, to scrape this session's CSRF token.
@@ -199,7 +204,9 @@ const (
 // depends on, and must be called before them. With no cookie set (a guest
 // client) it fetches a session cookie from the _puppy endpoint, only on the
 // first call; later calls reuse it. Every call scrapes a fresh CSRF token from
-// the DeviantArt homepage.
+// the DeviantArt homepage, merges the cookies the homepage sets into the
+// client's cookie (the token is bound to them), and records whether the page
+// shows the session as logged in; see [Client.LoggedIn].
 //
 // Tokens expire, so a long-running program should call this again when requests
 // begin to fail.
@@ -214,9 +221,7 @@ func (c *Client) UpdateCSRF() error {
 	if c.cookie == "" {
 		req := request("https://www.deviantart.com/_puppy")
 
-		for _, content := range req.Cookies {
-			c.cookie = content.Raw
-		}
+		c.cookie = mergeCookies(c.cookie, req.Cookies)
 	}
 
 	req := request("https://www.deviantart.com", c.cookie)
@@ -239,8 +244,73 @@ func (c *Client) UpdateCSRF() error {
 		return errors.New("devianter: CSRF token markers out of order (markup changed)")
 	}
 	c.token = req.Body[start:end]
+	c.cookie = mergeCookies(c.cookie, req.Cookies)
+	c.loggedIn = loginState(req.Body)
 
 	return nil
+}
+
+// LoggedIn reports whether the homepage fetched by the last successful
+// [Client.UpdateCSRF] showed the session as logged in. known is false before
+// then, or when the page did not say. A client built with [NewClientWithCookie]
+// from an incomplete or expired cookie reports (false, true): its calls work,
+// but as a guest.
+func (c *Client) LoggedIn() (loggedIn, known bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.loggedIn == 1, c.loggedIn != 0
+}
+
+// loginStateRE matches the isLoggedIn flag in the homepage's initial state,
+// which is JSON embedded in an escaped JavaScript string.
+var loginStateRE = regexp.MustCompile(`isLoggedIn\\*"?\s*:\s*(true|false)`)
+
+// loginState returns 1 if body shows a logged-in session, -1 if it shows a
+// guest, and 0 if it does not say.
+func loginState(body string) int8 {
+	m := loginStateRE.FindStringSubmatch(body)
+	switch {
+	case m == nil:
+		return 0
+	case m[1] == "true":
+		return 1
+	default:
+		return -1
+	}
+}
+
+// mergeCookies applies Set-Cookie values to a Cookie header as a browser's
+// cookie jar would: a cookie of the same name is replaced, a new one appended,
+// and one the server deletes (empty value, negative Max-Age, or Expires in the
+// past) dropped. Existing cookies keep their order.
+func mergeCookies(header string, set []*http.Cookie) string {
+	type pair struct{ name, value string }
+	var jar []pair
+	for part := range strings.SplitSeq(header, ";") {
+		if part = strings.TrimSpace(part); part != "" {
+			name, value, _ := strings.Cut(part, "=")
+			jar = append(jar, pair{name, value})
+		}
+	}
+	now := time.Now()
+	for _, sc := range set {
+		del := sc.Value == "" || sc.MaxAge < 0 || (!sc.Expires.IsZero() && sc.Expires.Before(now))
+		i := slices.IndexFunc(jar, func(p pair) bool { return p.name == sc.Name })
+		switch {
+		case del && i >= 0:
+			jar = slices.Delete(jar, i, i+1)
+		case del:
+		case i >= 0:
+			jar[i].value = sc.Value
+		default:
+			jar = append(jar, pair{sc.Name, sc.Value})
+		}
+	}
+	parts := make([]string, len(jar))
+	for i, p := range jar {
+		parts[i] = p.name + "=" + p.value
+	}
+	return strings.Join(parts, "; ")
 }
 
 // session returns the client's cookie and CSRF token as one snapshot.
