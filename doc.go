@@ -33,7 +33,7 @@
 // program that needs its own session — a logged-in account, or several at
 // once — uses a [Client] instead:
 //
-//	client := devianter.NewClientWithCookie("auth=...; auth_secure=...")
+//	client := devianter.NewClientWithCookie("auth=...; auth_secure=...; userinfo=...")
 //	if err := client.UpdateCSRF(); err != nil {
 //		log.Fatal(err)
 //	}
@@ -46,6 +46,9 @@
 // of logs and source control. Each client must run UpdateCSRF itself, before
 // its first call and periodically after; clients are independent, so several
 // can be used side by side.
+//
+// A cookie missing userinfo, or one that has expired, still yields a working
+// session, but a guest one. [Client.LoggedIn] reports which one UpdateCSRF got.
 //
 // # Errors
 //
