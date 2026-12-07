@@ -123,9 +123,10 @@ type Post struct {
 // rendition and returns empty strings if the media has none.
 //
 // An optional thumb argument scales the request down towards that many pixels
-// per side, for fetching a smaller copy than the original. GIFs and very large
-// images (beyond roughly 33 megapixels) are returned at their original URL
-// without resizing, as DeviantArt's resizer refuses them.
+// per side, for fetching a smaller copy than the original. GIFs, very large
+// images (beyond roughly 33 megapixels), and media whose URL has no file
+// extension are returned at their original URL without resizing, as
+// DeviantArt's resizer refuses them.
 func UrlFromMedia(m Media, thumb ...int) (urlParsed, wellFormattedFilename string) {
 	var url strings.Builder
 
@@ -150,18 +151,23 @@ func UrlFromMedia(m Media, thumb ...int) (urlParsed, wellFormattedFilename strin
 }
 
 // fitPath returns the resize path for a w by h rendition of m and the filename
-// it is served under. ok is false for GIFs and for images DeviantArt's resizer
-// refuses.
+// it is served under. ok is false for GIFs, for images DeviantArt's resizer
+// refuses, and for a BaseUri without a file extension, since the resizer picks
+// the output format from the filename's extension.
 func fitPath(m Media, w, h int, thumb []int) (path, name string, ok bool) {
-	l := len(m.BaseUri)
-	if l == 0 || m.BaseUri[l-3:] == "gif" || w*h >= 33177600 {
+	i := strings.LastIndexByte(m.BaseUri, '.')
+	if i < 0 || i < strings.LastIndexByte(m.BaseUri, '/') {
+		return "", "", false
+	}
+	ext := m.BaseUri[i:]
+	if strings.EqualFold(ext, ".gif") || w*h >= 33177600 {
 		return "", "", false
 	}
 	if len(thumb) != 0 {
 		w = shrinkToward(w, thumb[0])
 		h = shrinkToward(h, thumb[0])
 	}
-	name = m.Name + m.BaseUri[l-4:]
+	name = m.Name + ext
 	return "/v1/fit/w_" + strconv.Itoa(w) + ",h_" + strconv.Itoa(h) + "/" + name, name, true
 }
 
