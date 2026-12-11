@@ -6,9 +6,6 @@ devianter is a Go client for DeviantArt's guest API. It is the library behind
 This is a maintained fork of
 [skunky/devianter](https://git.macaw.me/skunky/devianter).
 
-If you find it useful, you can support the project through
-[GitHub Sponsors](https://github.com/sponsors/ccleberg).
-
 ## Contents
 
 - [Overview](#overview)
